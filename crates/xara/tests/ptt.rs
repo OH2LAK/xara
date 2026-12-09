@@ -106,6 +106,47 @@ fn rigctld_protocol() {
     assert!(Rigctld::open(&addr).is_err());
 }
 
+/// rigctld that answers the first `naks` `T 1` commands with `RPRT -9` (the rig rejected it).
+fn nak_rigctld(naks: usize) -> (String, Arc<Mutex<Vec<String>>>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let log2 = log.clone();
+    thread::spawn(move || {
+        let (s, _) = l.accept().unwrap();
+        let mut w = s.try_clone().unwrap();
+        let mut left = naks;
+        for line in BufReader::new(s).lines() {
+            let line = line.unwrap();
+            log2.lock().unwrap().push(line.clone());
+            let r = if line == "T 1" && left > 0 {
+                left -= 1;
+                "RPRT -9"
+            } else {
+                "RPRT 0"
+            };
+            if w.write_all(format!("{r}\n").as_bytes()).is_err() {
+                break;
+            }
+        }
+    });
+    (addr, log)
+}
+
+#[test]
+fn rigctld_repeats_a_command_the_rig_rejected() {
+    let (addr, log) = nak_rigctld(2);
+    let mut r = Rigctld::open(&addr).unwrap();
+    r.set(true).unwrap();
+    assert_eq!(*log.lock().unwrap(), ["T 0", "T 1", "T 1", "T 1"]);
+
+    let (addr, log) = nak_rigctld(10);
+    let mut r = Rigctld::open(&addr).unwrap();
+    let e = r.set(true).expect_err("a rig that keeps rejecting PTT must fail");
+    assert!(e.to_string().contains("RPRT -9"), "{e}");
+    assert_eq!(log.lock().unwrap().iter().filter(|l| *l == "T 1").count(), 4);
+}
+
 #[derive(Clone, Default)]
 struct Rec(Arc<Mutex<Vec<(Instant, bool)>>>);
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- bugfix: a CAT PTT command rejected by the rig (rigctld `RPRT -9`) is repeated up to four times, 60 ms apart, before xara treats PTT as failed and exits
+
 ## 0.1.1
 
 recording feature and bugfixes

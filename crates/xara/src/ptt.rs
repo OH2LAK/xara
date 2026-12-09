@@ -204,13 +204,27 @@ impl Rigctld {
     }
 }
 
+/// A rig can answer a CAT PTT command with a negative acknowledgement (rigctld `RPRT -9`) for a
+/// moment, e.g. while it is busy with a frequency change. The command is repeated a few times
+/// before it counts as failed; a transport error (timeout, closed link) is never retried here.
+const NAK_TRIES: usize = 4;
+const NAK_DELAY: Duration = Duration::from_millis(60);
+
 impl Ptt for Rigctld {
     fn set(&mut self, on: bool) -> io::Result<()> {
-        let l = self.exchange(if on { b"T 1\n" } else { b"T 0\n" }).inspect_err(|_| self.link = None)?;
-        match l.trim() {
-            "RPRT 0" => Ok(()),
-            r => Err(io::Error::other(format!("rigctld {}: {r}", self.addr))),
+        let cmd: &[u8] = if on { b"T 1\n" } else { b"T 0\n" };
+        let mut reply = String::new();
+        for attempt in 0..NAK_TRIES {
+            if attempt > 0 {
+                thread::sleep(NAK_DELAY);
+            }
+            let l = self.exchange(cmd).inspect_err(|_| self.link = None)?;
+            reply = l.trim().to_string();
+            if reply == "RPRT 0" {
+                return Ok(());
+            }
         }
+        Err(io::Error::other(format!("rigctld {}: {reply}", self.addr)))
     }
 
     fn describe(&self) -> String {
